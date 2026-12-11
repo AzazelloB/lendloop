@@ -1,0 +1,69 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant guest (&:where([data-viewer="guest"] *));
+@custom-variant member (&:where([data-viewer="member"] *));
+
+:root {
+  --surface-outer: #eceef2;
+  --surface-panel: #f7f8fa;
+  --surface-card: #ffffff;
+  --surface-control: #dce0e7;
+  --line-card: #d8dce3;
+  --line-strong: #b4bac6;
+  --ink: #0c0e12;
+  --ink-secondary: #3b4250;
+  --ink-muted: #626a79;
+  --accent: #047857;
+  --accent-hover: #065f46;
+  --accent-ink: #ffffff;
+  color-scheme: light;
+}
+
+.dark {
+  --surface-outer: #15171c;
+  --surface-panel: #090a0c;
+  --surface-card: #17191f;
+  --surface-control: #272a33;
+  --line-card: #2b2f39;
+  --line-strong: #474d5b;
+  --ink: #f7f8fa;
+  --ink-secondary: #c3c8d3;
+  --ink-muted: #959cac;
+  --accent: #34d399;
+  --accent-hover: #6ee7b7;
+  --accent-ink: #052e1f;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+  --color-outer: var(--surface-outer);
+  --color-panel: var(--surface-panel);
+  --color-card: var(--surface-card);
+  --color-control: var(--surface-control);
+  --color-line-card: var(--line-card);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-secondary: var(--ink-secondary);
+  --color-ink-muted: var(--ink-muted);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-ink: var(--accent-ink);
+}
+
+@layer base {
+  html,
+  body {
+    height: 100%;
+    background: var(--surface-outer);
+    color: var(--ink);
+    font-family: var(--font-geist-sans), system-ui, -apple-system, sans-serif;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}

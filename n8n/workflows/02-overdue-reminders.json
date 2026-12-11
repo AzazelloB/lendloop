@@ -1,0 +1,516 @@
+{
+  "name": "LendLoop: Daily Overdue Loan Reminders",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * *"
+            }
+          ]
+        }
+      },
+      "id": "c2a2c3d4-0002-4000-8000-000000000001",
+      "name": "Daily at 09:00 UTC",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        160,
+        220
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "c2a2c3d4-0002-4000-8000-000000000002",
+      "name": "Manual Trigger (Test)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        160,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cfg-convex-site-url",
+              "name": "convexSiteUrl",
+              "value": "https://your-deployment.convex.site",
+              "type": "string"
+            },
+            {
+              "id": "cfg-from-email",
+              "name": "fromEmail",
+              "value": "LendLoop <notifications@example.com>",
+              "type": "string"
+            },
+            {
+              "id": "cfg-get-signing-payload",
+              "name": "signingPayload",
+              "value": "GET./n8n/overdue-loans",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "c2a2c3d4-0002-4000-8000-000000000003",
+      "name": "Config (Non-Secret)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        400,
+        310
+      ]
+    },
+    {
+      "parameters": {
+        "action": "hash",
+        "type": "SHA256",
+        "value": "={{ $json.signingPayload }}",
+        "dataPropertyName": "bodyHash",
+        "encoding": "hex"
+      },
+      "id": "c2a2c3d4-0002-4000-8000-000000000004",
+      "name": "Hash GET Request (SHA-256)",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 1,
+      "position": [
+        620,
+        310
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst nowSec = Math.floor(Date.now() / 1000);\nconst claimsJson = JSON.stringify({\n  iss: 'lendloop-n8n',\n  aud: 'lendloop-convex',\n  iat: nowSec,\n  exp: nowSec + 300,\n  bodyHash: item.bodyHash,\n});\nconst baseUrl = String(item.convexSiteUrl || '').replace(/\\/+$/, '');\nreturn [\n  {\n    json: {\n      requestUrl: `${baseUrl}/n8n/overdue-loans`,\n      claimsJson,\n    },\n  },\n];\n"
+      },
+      "id": "c2a2c3d4-0002-4000-8000-000000000005",
+      "name": "Build GET JWT Claims",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        840,
+        310
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "sign",
+        "useJson": true,
+        "claimsJson": "={{ $json.claimsJson }}",
+        "options": {}
+      },
+      "id": "c2a2c3d4-0002-4000-8000-000000000006",
+      "name": "Sign GET Request JWT (HS256)",
+      "type": "n8n-nodes-base.jwt",
+      "typeVersion": 1,
+      "position": [
+        1060,
+        310
+      ],
+      "credentials": {
+        "jwtAuth": {
+          "id": "REPLACE_WITH_N8N_CONVEX_API_JWT_CREDENTIAL_ID",
+          "name": "LendLoop Convex API JWT"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Build GET JWT Claims').item.json.requestUrl }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.token }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "c2a2c3d4-0002-4000-8000-000000000007",
+      "name": "Fetch Overdue Loans from Convex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1280,
+        310
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $input.first().json;\nconst loans = Array.isArray(response.overdueLoans) ? response.overdueLoans : [];\nconst fromEmail = $('Config (Non-Secret)').first().json.fromEmail;\n\nif (loans.length === 0) {\n  return [];\n}\n\nreturn loans.map((loan) => {\n  const dayWord = loan.daysOverdue === 1 ? 'day' : 'days';\n  return {\n    json: {\n      loanId: loan.loanId,\n      idempotencyKey: loan.idempotencyKey,\n      reminderDate: loan.reminderDate,\n      fromEmail,\n      borrowerEmail: loan.borrowerEmail,\n      subject: `[LendLoop] Friendly reminder: \"${loan.toolName}\" is overdue`,\n      body: `Hi ${loan.borrowerName},\\n\\nFriendly reminder that \"${loan.toolName}\" borrowed from ${loan.lenderName} was due back on ${loan.endDate} (${loan.daysOverdue} ${dayWord} ago).\\n\\nPlease coordinate returning it with ${loan.lenderName} so they can mark the loan returned on LendLoop.\\n\\nLendLoop`,\n    },\n  };\n});\n"
+      },
+      "id": "c2a2c3d4-0002-4000-8000-000000000008",
+      "name": "Split Overdue Loans & Draft Reminder",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1520,
+        310
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "c2a2c3d4-0002-4000-8000-000000000016",
+      "name": "One Loan at a Time",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1760,
+        310
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.borrowerEmail }}",
+        "subject": "={{ $json.subject }}",
+        "emailType": "text",
+        "message": "={{ $json.body }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "c2a2c3d4-0002-4000-8000-000000000009",
+      "name": "Send Overdue Reminder Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        2000,
+        310
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_N8N_GMAIL_CREDENTIAL_ID",
+          "name": "LendLoop Gmail"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const loan = $('Split Overdue Loans & Draft Reminder').itemMatching(0).json;\nconst baseUrl = String($('Config (Non-Secret)').first().json.convexSiteUrl || '').replace(/\\/+$/, '');\n\nreturn [\n  {\n    json: {\n      requestUrl: `${baseUrl}/n8n/reminder-status`,\n      rawBody: JSON.stringify({\n        loanId: loan.loanId,\n        idempotencyKey: loan.idempotencyKey,\n        reminderDate: loan.reminderDate,\n        status: 'sent',\n        channel: 'email',\n        workflowExecutionId: String($execution.id),\n      }),\n    },\n  },\n];\n"
+      },
+      "id": "c2a2c3d4-0002-4000-8000-000000000010",
+      "name": "Build Sent Write-Back Body",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2240,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const baseUrl = String($('Config (Non-Secret)').first().json.convexSiteUrl || '').replace(/\\/+$/, '');\n\nreturn $input.all().map((item) => {\n  const rawBody = JSON.stringify({\n    loanId: item.json.loanId,\n    idempotencyKey: item.json.idempotencyKey,\n    reminderDate: item.json.reminderDate,\n    status: 'failed',\n    channel: 'email',\n    workflowExecutionId: String($execution.id),\n    errorMessage: String(item.json.error || 'SMTP delivery failed after retries').slice(0, 500),\n  });\n  return {\n    json: {\n      requestUrl: `${baseUrl}/n8n/reminder-status`,\n      rawBody,\n    },\n  };\n});\n"
+      },
+      "id": "c2a2c3d4-0002-4000-8000-000000000011",
+      "name": "Build Failed Write-Back Body",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2240,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "action": "hash",
+        "type": "SHA256",
+        "value": "=POST./n8n/reminder-status.{{ $json.rawBody }}",
+        "dataPropertyName": "bodyHash",
+        "encoding": "hex"
+      },
+      "id": "c2a2c3d4-0002-4000-8000-000000000012",
+      "name": "Hash Write-Back Body (SHA-256)",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 1,
+      "position": [
+        2480,
+        310
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const nowSec = Math.floor(Date.now() / 1000);\nreturn $input.all().map((item) => ({\n  json: {\n    requestUrl: item.json.requestUrl,\n    rawBody: item.json.rawBody,\n    claimsJson: JSON.stringify({\n      iss: 'lendloop-n8n',\n      aud: 'lendloop-convex',\n      iat: nowSec,\n      exp: nowSec + 300,\n      bodyHash: item.json.bodyHash,\n    }),\n  },\n}));\n"
+      },
+      "id": "c2a2c3d4-0002-4000-8000-000000000013",
+      "name": "Build Write-Back JWT Claims",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2700,
+        310
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "sign",
+        "useJson": true,
+        "claimsJson": "={{ $json.claimsJson }}",
+        "options": {}
+      },
+      "id": "c2a2c3d4-0002-4000-8000-000000000014",
+      "name": "Sign Write-Back JWT (HS256)",
+      "type": "n8n-nodes-base.jwt",
+      "typeVersion": 1,
+      "position": [
+        2920,
+        310
+      ],
+      "credentials": {
+        "jwtAuth": {
+          "id": "REPLACE_WITH_N8N_CONVEX_API_JWT_CREDENTIAL_ID",
+          "name": "LendLoop Convex API JWT"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Build Write-Back JWT Claims').item.json.requestUrl }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.token }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $('Build Write-Back JWT Claims').item.json.rawBody }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "c2a2c3d4-0002-4000-8000-000000000015",
+      "name": "Write Back Reminder Status to Convex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3160,
+        310
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Daily at 09:00 UTC": {
+      "main": [
+        [
+          {
+            "node": "Config (Non-Secret)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Trigger (Test)": {
+      "main": [
+        [
+          {
+            "node": "Config (Non-Secret)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config (Non-Secret)": {
+      "main": [
+        [
+          {
+            "node": "Hash GET Request (SHA-256)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hash GET Request (SHA-256)": {
+      "main": [
+        [
+          {
+            "node": "Build GET JWT Claims",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build GET JWT Claims": {
+      "main": [
+        [
+          {
+            "node": "Sign GET Request JWT (HS256)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign GET Request JWT (HS256)": {
+      "main": [
+        [
+          {
+            "node": "Fetch Overdue Loans from Convex",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Overdue Loans from Convex": {
+      "main": [
+        [
+          {
+            "node": "Split Overdue Loans & Draft Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Overdue Loans & Draft Reminder": {
+      "main": [
+        [
+          {
+            "node": "One Loan at a Time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Overdue Reminder Email": {
+      "main": [
+        [
+          {
+            "node": "Build Sent Write-Back Body",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Failed Write-Back Body",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Sent Write-Back Body": {
+      "main": [
+        [
+          {
+            "node": "Hash Write-Back Body (SHA-256)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Failed Write-Back Body": {
+      "main": [
+        [
+          {
+            "node": "Hash Write-Back Body (SHA-256)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hash Write-Back Body (SHA-256)": {
+      "main": [
+        [
+          {
+            "node": "Build Write-Back JWT Claims",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Write-Back JWT Claims": {
+      "main": [
+        [
+          {
+            "node": "Sign Write-Back JWT (HS256)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign Write-Back JWT (HS256)": {
+      "main": [
+        [
+          {
+            "node": "Write Back Reminder Status to Convex",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One Loan at a Time": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Send Overdue Reminder Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Back Reminder Status to Convex": {
+      "main": [
+        [
+          {
+            "node": "One Loan at a Time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "timezone": "UTC",
+    "executionOrder": "v1",
+    "saveManualExecutions": false,
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveExecutionProgress": false
+  },
+  "pinData": {},
+  "tags": []
+}

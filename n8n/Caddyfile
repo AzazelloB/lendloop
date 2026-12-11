@@ -1,0 +1,9 @@
+# The only way in from the internet: the one webhook Convex calls. The editor stays on localhost.
+:8080 {
+	handle /webhook/lendloop-request-event {
+		reverse_proxy n8n:5678
+	}
+	handle {
+		respond 404
+	}
+}

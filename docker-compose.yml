@@ -1,0 +1,43 @@
+services:
+  n8n:
+    image: n8nio/n8n:3.5.7
+    container_name: lendloop-n8n
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${N8N_PORT:-5678}:5678"
+    env_file:
+      - .env.n8n
+    environment:
+      - GENERIC_TIMEZONE=UTC
+      - TZ=UTC
+      - N8N_DIAGNOSTICS_ENABLED=false
+      - N8N_PERSONALIZATION_ENABLED=false
+      # Secrets live in n8n credentials only, so workflow code never needs to read env vars.
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=true
+      # Runs contain names and emails: keep only failed ones, for three days.
+      - EXECUTIONS_DATA_SAVE_ON_SUCCESS=none
+      - EXECUTIONS_DATA_PRUNE=true
+      - EXECUTIONS_DATA_MAX_AGE=72
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./n8n/workflows:/workflows:ro
+
+  webhook-proxy:
+    image: caddy:2.11.9-alpine
+    container_name: lendloop-webhook-proxy
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${WEBHOOK_PROXY_PORT:-5680}:8080"
+    volumes:
+      - ./n8n/Caddyfile:/etc/caddy/Caddyfile:ro
+
+  mailpit:
+    image: axllent/mailpit:v1.35.0
+    container_name: lendloop-mailpit
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MAILPIT_UI_PORT:-8025}:8025"
+      - "127.0.0.1:${MAILPIT_SMTP_PORT:-1025}:1025"
+
+volumes:
+  n8n_data:

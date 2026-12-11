@@ -1,0 +1,330 @@
+{
+  "name": "LendLoop: Request & Status Notifications",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-request-event",
+        "authentication": "jwtAuth",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "b1a2c3d4-0001-4000-8000-000000000001",
+      "name": "Webhook: Loan Event",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        320
+      ],
+      "webhookId": "lendloop-request-event",
+      "credentials": {
+        "jwtAuth": {
+          "id": "REPLACE_WITH_N8N_WEBHOOK_JWT_CREDENTIAL_ID",
+          "name": "LendLoop Webhook JWT"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first();\nconst headers = {};\nfor (const [k, v] of Object.entries(item.json.headers || {})) {\n  headers[k.toLowerCase()] = String(v);\n}\n\nlet rawBody = '';\nif (item.binary && item.binary.data) {\n  const buffer = await this.helpers.getBinaryDataBuffer(0, 'data');\n  rawBody = buffer.toString('utf8');\n} else if (typeof item.json.body === 'string') {\n  rawBody = item.json.body;\n} else {\n  rawBody = JSON.stringify(item.json.body || {});\n}\n\n// The Webhook node already verified the HS256 (HMAC-SHA256) JWT signature & expiry.\n// Extract the signed `bodyHash` claim so we can verify exact request body integrity.\nlet expectedBodyHash = item.json.jwtPayload && item.json.jwtPayload.bodyHash;\nif (!expectedBodyHash && headers.authorization && headers.authorization.toLowerCase().startsWith('bearer ')) {\n  try {\n    const token = headers.authorization.slice(7).trim();\n    const payloadB64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');\n    const padded = payloadB64 + '='.repeat((4 - (payloadB64.length % 4)) % 4);\n    const decoded = JSON.parse(Buffer.from(padded, 'base64').toString('utf8'));\n    expectedBodyHash = decoded.bodyHash;\n  } catch {\n    expectedBodyHash = '';\n  }\n}\n\nreturn [\n  {\n    json: {\n      rawBody,\n      expectedBodyHash: String(expectedBodyHash || '').toLowerCase(),\n    },\n  },\n];\n"
+      },
+      "id": "b1a2c3d4-0001-4000-8000-000000000002",
+      "name": "Extract Raw Body & Signed Claim",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "action": "hash",
+        "type": "SHA256",
+        "value": "={{ $json.rawBody }}",
+        "dataPropertyName": "computedBodyHash",
+        "encoding": "hex"
+      },
+      "id": "b1a2c3d4-0001-4000-8000-000000000003",
+      "name": "Hash Raw Body (SHA-256)",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 1,
+      "position": [
+        700,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst expected = String(item.expectedBodyHash || '');\nconst computed = String(item.computedBodyHash || '').toLowerCase();\n\nfunction constantTimeEqual(a, b) {\n  if (!a || a.length !== b.length) return false;\n  let diff = 0;\n  for (let i = 0; i < a.length; i++) {\n    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);\n  }\n  return diff === 0;\n}\n\nif (!constantTimeEqual(expected, computed)) {\n  return [{ json: { _integrityValid: false, reason: 'Payload bodyHash mismatch' } }];\n}\n\nconst payload = JSON.parse(item.rawBody);\nconst { eventId, eventType, toolName, startDate, endDate, recipientName, recipientEmail, actorName } = payload;\n\nif (!recipientEmail || !toolName || !eventType) {\n  return [{ json: { _integrityValid: false, reason: 'Missing required notification fields' } }];\n}\n\nconst templates = {\n  request_created: {\n    subject: `[LendLoop] New borrow request for ${toolName}`,\n    body: `Hi ${recipientName},\\n\\n${actorName} requested to borrow your \"${toolName}\" from ${startDate} to ${endDate}.\\n\\nSign in to LendLoop to approve or decline this request.\\n\\nLendLoop`,\n  },\n  request_approved: {\n    subject: `[LendLoop] Approved: ${toolName}`,\n    body: `Hi ${recipientName},\\n\\nGreat news! ${actorName} approved your borrow request for \"${toolName}\" (${startDate} to ${endDate}).\\n\\nPlease remember to return it by ${endDate}.\\n\\nLendLoop`,\n  },\n  request_declined: {\n    subject: `[LendLoop] Request declined: ${toolName}`,\n    body: `Hi ${recipientName},\\n\\n${actorName} declined your borrow request for \"${toolName}\" (${startDate} to ${endDate}).\\n\\nBrowse LendLoop to check other available neighborhood tools.\\n\\nLendLoop`,\n  },\n  loan_returned: {\n    subject: `[LendLoop] Return confirmed: ${toolName}`,\n    body: `Hi ${recipientName},\\n\\n${actorName} marked \"${toolName}\" as returned. Thanks for being a great neighbor!\\n\\nLendLoop`,\n  },\n  request_cancelled: {\n    subject: `[LendLoop] Request cancelled: ${toolName}`,\n    body: `Hi ${recipientName},\\n\\n${actorName} cancelled their borrow request for \"${toolName}\" (${startDate} to ${endDate}).\\n\\nLendLoop`,\n  },\n};\n\nconst tpl = templates[eventType] || {\n  subject: `[LendLoop] Update for ${toolName}`,\n  body: `Hi ${recipientName},\\n\\nThere is an update (${eventType}) regarding \"${toolName}\".\\n\\nLendLoop`,\n};\n\n// Convex retries when it never sees the response, so skip events that were already emailed.\nconst { sentEventIds = [] } = $getWorkflowStaticData('global');\n\nreturn [\n  {\n    json: {\n      _integrityValid: true,\n      _alreadySent: sentEventIds.includes(eventId),\n      eventId,\n      recipientEmail,\n      subject: tpl.subject,\n      body: tpl.body,\n    },\n  },\n];\n"
+      },
+      "id": "b1a2c3d4-0001-4000-8000-000000000004",
+      "name": "Verify Body Integrity & Format Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        940,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "integrity-valid-check",
+              "leftValue": "={{ $json._integrityValid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b1a2c3d4-0001-4000-8000-000000000005",
+      "name": "Body Integrity Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1180,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "already-sent-condition",
+              "leftValue": "={{ $json._alreadySent }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "already-sent-check",
+      "name": "Already Sent?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1440,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.recipientEmail }}",
+        "subject": "={{ $json.subject }}",
+        "emailType": "text",
+        "message": "={{ $json.body }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "b1a2c3d4-0001-4000-8000-000000000006",
+      "name": "Send Notification Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1660,
+        320
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_N8N_GMAIL_CREDENTIAL_ID",
+          "name": "LendLoop Gmail"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Only event IDs are remembered, never names or emails.\nconst memory = $getWorkflowStaticData('global');\nconst { eventId } = $('Verify Body Integrity & Format Email').first().json;\nmemory.sentEventIds = [...(memory.sentEventIds || []), eventId].slice(-500);\n\nreturn [{ json: { eventId } }];\n"
+      },
+      "id": "remember-sent-event",
+      "name": "Remember Sent Event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1880,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, eventId: $('Verify Body Integrity & Format Email').first().json.eventId, executionId: $execution.id }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "b1a2c3d4-0001-4000-8000-000000000007",
+      "name": "Respond 200 OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2100,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: 'Unauthorized', reason: $json.reason }) }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "b1a2c3d4-0001-4000-8000-000000000008",
+      "name": "Respond 401 Unauthorized",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1440,
+        440
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook: Loan Event": {
+      "main": [
+        [
+          {
+            "node": "Extract Raw Body & Signed Claim",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Raw Body & Signed Claim": {
+      "main": [
+        [
+          {
+            "node": "Hash Raw Body (SHA-256)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hash Raw Body (SHA-256)": {
+      "main": [
+        [
+          {
+            "node": "Verify Body Integrity & Format Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Body Integrity & Format Email": {
+      "main": [
+        [
+          {
+            "node": "Body Integrity Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Body Integrity Valid?": {
+      "main": [
+        [
+          {
+            "node": "Already Sent?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 401 Unauthorized",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Notification Email": {
+      "main": [
+        [
+          {
+            "node": "Remember Sent Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Already Sent?": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 OK",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Notification Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remember Sent Event": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": false,
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveExecutionProgress": false
+  },
+  "pinData": {},
+  "tags": []
+}
