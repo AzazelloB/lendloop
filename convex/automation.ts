@@ -4,6 +4,7 @@ import { refreshToolAvailability } from "./lib/availability";
 import {
   buildOverdueReminderKey,
   daysBetweenIsoDates,
+  isDemoEmail,
   isValidIsoDate,
 } from "./lib/constants";
 import { loadLoanPhase } from "./lib/loanActions";
@@ -81,6 +82,7 @@ export const getOverdueLoansInternal = internalQuery({
         ctx.db.get(loan.ownerId),
       ]);
       if (!borrower?.email || !owner || owner.deletedAt) continue;
+      if (isDemoEmail(borrower.email)) continue;
 
       results.push({
         loanId: loan._id,

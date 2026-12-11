@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalAction } from "./_generated/server";
+import { isDemoEmail } from "./lib/constants";
 import { signPayloadJwt } from "./lib/hmac";
 
 const EVENT_SUMMARIES = {
@@ -35,6 +36,17 @@ export const dispatchLoanEvent = internalAction({
       { loanId: args.loanId, eventType: args.eventType },
     );
     if (!payload) return;
+
+    if (isDemoEmail(payload.recipientEmail)) {
+      await ctx.runMutation(internal.automation.recordAutomationEventInternal, {
+        loanId: args.loanId,
+        idempotencyKey: args.idempotencyKey,
+        eventType: args.eventType,
+        status: "skipped",
+        summary: "Notification skipped (demo member)",
+      });
+      return;
+    }
 
     const webhookUrl = process.env.N8N_REQUEST_WEBHOOK_URL;
     const webhookSecret = process.env.N8N_WEBHOOK_SECRET;

@@ -90,7 +90,7 @@ bun run dev
 bunx convex run seed:seedDemoData '{"forEmail":"you@example.com"}'
 ```
 
-Sign in once before seeding. The seed adds neighbors, tools, and loans in every state around your account, and can be rerun to reset them.
+Sign in once before seeding. The seed adds neighbors, tools, and loans in every state around your account, and can be rerun to reset them. The neighbors are demo members with addresses that cannot receive mail, so the app skips their emails.
 
 ### 5. Test
 

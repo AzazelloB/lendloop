@@ -19,6 +19,13 @@ export const EMPTY_PAGE = { page: [], isDone: true, continueCursor: "" };
 // Every request emails the lender, so this also limits how often one member can email another.
 export const MAX_REQUESTS_PER_DAY = 10;
 
+// Demo members live on a reserved domain that never receives mail, so emailing them would only bounce.
+export const DEMO_EMAIL_DOMAIN = "lendloop.example.com";
+
+export function isDemoEmail(email: string): boolean {
+  return email.endsWith(`@${DEMO_EMAIL_DOMAIN}`);
+}
+
 const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
 export function isValidIsoDate(dateStr: string): boolean {

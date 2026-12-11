@@ -2,7 +2,7 @@ import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, type MutationCtx } from "./_generated/server";
 import { refreshToolAvailability } from "./lib/availability";
-import { buildOverdueReminderKey } from "./lib/constants";
+import { buildOverdueReminderKey, DEMO_EMAIL_DOMAIN } from "./lib/constants";
 import {
   SEED_LOANS,
   SEED_NEIGHBORS,
@@ -34,19 +34,13 @@ function isoDay(now: number, offsetDays: number): string {
   return new Date(now + offsetDays * DAY_MS).toISOString().slice(0, 10);
 }
 
-async function upsertNeighbors(
-  ctx: MutationCtx,
-  now: number,
-  gmailLocalPart: string | undefined,
-) {
+async function upsertNeighbors(ctx: MutationCtx, now: number) {
   const ids = {} as Record<SeedPerson, Id<"users">>;
   for (const [key, profile] of Object.entries(SEED_NEIGHBORS)) {
     const clerkId = `seed_neighbor_${key}`;
     const fields = {
       ...profile,
-      email: gmailLocalPart
-        ? `${gmailLocalPart}+${key}@gmail.com`
-        : `${key}@lendloop.example.com`,
+      email: `${key}@${DEMO_EMAIL_DOMAIN}`,
       updatedAt: now,
     };
     const existing = await ctx.db
@@ -231,7 +225,7 @@ async function insertLoan(
 
 // Writes directly to the database, so seeding never triggers n8n notifications.
 export const seedDemoData = internalMutation({
-  args: { forEmail: v.string(), gmailLocalPart: v.optional(v.string()) },
+  args: { forEmail: v.string() },
   handler: async (ctx, args) => {
     const now = Date.now();
     const me = await ctx.db
@@ -244,7 +238,7 @@ export const seedDemoData = internalMutation({
       throw new ConvexError("Sign in to LendLoop once before seeding.");
     }
 
-    const people = await upsertNeighbors(ctx, now, args.gmailLocalPart);
+    const people = await upsertNeighbors(ctx, now);
     await clearDemoData(ctx, new Set(Object.values(people)), me._id);
     people.me = me._id;
 
