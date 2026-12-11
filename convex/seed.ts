@@ -162,7 +162,7 @@ async function insertLoan(
           status === "failed"
             ? "Notification delivery failed after retries"
             : status === "skipped"
-              ? "Notification skipped (n8n webhook env vars not configured)"
+              ? "Notification skipped (demo member)"
               : (SENT_SUMMARY[eventType] ?? eventType),
         errorMessage:
           status === "failed" ? "n8n webhook returned HTTP 503" : undefined,

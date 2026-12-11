@@ -4,6 +4,8 @@
 
 A neighborhood tool-lending board built with Next.js (App Router), TypeScript, Clerk, Convex, and n8n.
 
+**[Live demo](https://lendloop-omega-seven.vercel.app)**: sign up with any email to lend and borrow. The neighbors are demo data. Admin access is shared privately, because admins can remove listings and see members' emails.
+
 ## Architecture
 
 ```mermaid
